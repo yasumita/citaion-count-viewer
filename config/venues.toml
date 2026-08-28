@@ -1,0 +1,58 @@
+# ---------------------------------------------------------------------------
+# The single place to extend the app.
+#
+#  * To cover more years, widen [years].
+#  * To add a venue, append a [[venue]] block and run `cvadmin refresh`.
+#
+# Neither the API nor the frontend hardcodes venues or years; both are served
+# from this file via /api/meta, so no code changes are needed either way.
+# ---------------------------------------------------------------------------
+
+[years]
+min = 2017
+max = 2026
+
+# `s2_query`     is the value sent to Semantic Scholar's ?venue= parameter.
+#                Short names work: S2 resolves them through its alias table.
+# `s2_venue_ids` is optional. When set, ingested papers are restricted to these
+#                publicationVenue ids, which guards against S2's fuzzy venue
+#                matching pulling in an unrelated venue. Omit it when adding a
+#                new venue and you don't know its id yet -- ingestion then
+#                accepts whatever ?venue= returns. `cvadmin status --venue-ids`
+#                prints the ids actually seen, so you can fill it in afterwards.
+
+[[venue]]
+key = "neurips"
+label = "NeurIPS"
+s2_query = "NeurIPS"
+s2_venue_ids = ["d9720b90-d60b-48bc-9df8-87a30b9a60dd"]
+
+[[venue]]
+key = "icml"
+label = "ICML"
+s2_query = "ICML"
+s2_venue_ids = ["fc0a208c-acb7-47dc-a0d4-af8190e21d29"]
+
+[[venue]]
+key = "iclr"
+label = "ICLR"
+s2_query = "ICLR"
+s2_venue_ids = ["939c6e1d-0d17-4d6e-8a82-66d960df0e40"]
+
+[[venue]]
+key = "acl"
+label = "ACL"
+s2_query = "ACL"
+s2_venue_ids = ["1e33b3be-b2ab-46e9-96e8-d4eb4bad6e44"]
+
+[[venue]]
+key = "emnlp"
+label = "EMNLP"
+s2_query = "EMNLP"
+s2_venue_ids = ["41bf9ed3-85b3-4c90-b015-150e31690253"]
+
+[[venue]]
+key = "naacl"
+label = "NAACL"
+s2_query = "NAACL"
+s2_venue_ids = ["01103732-3808-4930-b8e4-7e9e68d5c68d"]

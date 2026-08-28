@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Citation Count Viewer</title>
+  <meta name="description" content="Browse papers from selected venues sorted by citation count." />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="site-header">
+    <h1>Citation Count Viewer</h1>
+    <p class="subtitle">Papers from selected venues, ordered by citation count.</p>
+  </header>
+
+  <main>
+    <section class="controls" aria-label="Filters">
+      <div class="control-block">
+        <div class="control-head">
+          <h2>Venues</h2>
+          <div class="bulk-actions">
+            <button type="button" id="venues-all" class="linkish">All</button>
+            <span aria-hidden="true">/</span>
+            <button type="button" id="venues-none" class="linkish">None</button>
+          </div>
+        </div>
+        <div id="venue-toggles" class="venue-toggles" role="group" aria-label="Venue toggles"></div>
+      </div>
+
+      <div class="control-row">
+        <label class="field">
+          <span>Year from</span>
+          <select id="year-from"></select>
+        </label>
+        <label class="field">
+          <span>Year to</span>
+          <select id="year-to"></select>
+        </label>
+        <label class="field">
+          <span>Order by</span>
+          <select id="order">
+            <option value="desc">Citations: High &rarr; Low</option>
+            <option value="asc">Citations: Low &rarr; High</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Per page</span>
+          <select id="page-size"></select>
+        </label>
+      </div>
+    </section>
+
+    <section class="results" aria-label="Results">
+      <div class="results-bar">
+        <p id="summary" class="summary" role="status" aria-live="polite">Loading&hellip;</p>
+        <nav class="pager" id="pager-top" aria-label="Pagination"></nav>
+      </div>
+
+      <div class="table-wrap">
+        <table id="papers">
+          <thead>
+            <tr>
+              <th scope="col" class="col-rank">#</th>
+              <th scope="col" class="col-title">Title</th>
+              <th scope="col" class="col-venue">Venue</th>
+              <th scope="col" class="col-year">Year</th>
+              <th scope="col" class="col-cites">Citations</th>
+            </tr>
+          </thead>
+          <tbody id="papers-body"></tbody>
+        </table>
+        <p id="empty" class="empty" hidden></p>
+      </div>
+
+      <div class="results-bar bottom">
+        <nav class="pager" id="pager-bottom" aria-label="Pagination"></nav>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>
+      Data from <a href="https://www.semanticscholar.org/" target="_blank" rel="noopener noreferrer">Semantic Scholar</a>,
+      stored locally. <span id="last-refresh"></span>
+    </p>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
