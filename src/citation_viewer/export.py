@@ -102,6 +102,7 @@ def export_site(
     """
     out_dir = Path(out_dir)
     _check_replaceable(out_dir)
+    fetched_at = {(r["venue_key"], r["year"]): r["fetched_at"] for r in db.ingest_report(conn)}
 
     partitions: dict[str, str] = {}          # relative path -> file content
     counts: dict[str, dict[str, int]] = {}   # venue -> {year: papers}
@@ -114,12 +115,23 @@ def export_site(
                 )
                 counts.setdefault(venue.key, {})[str(year)] = len(papers)
 
+    # When the shown citation counts were fetched. A refresh of only recent
+    # years leaves older partitions as they were, so the time of the last run
+    # alone would overstate how current the whole site is.
+    shown_fetched = sorted(
+        fetched_at[(venue, int(year))]
+        for venue, years in counts.items() for year in years
+        if (venue, int(year)) in fetched_at
+    )
     venue_totals = {v.key: sum(counts.get(v.key, {}).values()) for v in config.venues}
     meta = {
         "format": FORMAT,
         "version": "",  # filled in below, once the content it hashes is final
         "source": SOURCE,
         "last_refresh": db.get_meta(conn, "last_refresh"),
+        "fetched_range": (
+            {"oldest": shown_fetched[0], "newest": shown_fetched[-1]} if shown_fetched else None
+        ),
         "years": {"min": config.year_min, "max": config.year_max},
         "page_sizes": list(PAGE_SIZES),
         "default_page_size": DEFAULT_PAGE_SIZE,
@@ -153,7 +165,6 @@ def export_site(
         shutil.rmtree(staging, ignore_errors=True)
         raise
 
-    ingested = {(r["venue_key"], r["year"]) for r in db.ingest_report(conn)}
     return ExportSummary(
         out_dir=out_dir,
         version=meta["version"],
@@ -162,7 +173,7 @@ def export_site(
         size_bytes=sum(len(c.encode()) for c in files.values()),
         never_ingested=tuple(
             (v.key, y) for v in config.venues for y in config.years
-            if (v.key, y) not in ingested
+            if (v.key, y) not in fetched_at
         ),
     )
 

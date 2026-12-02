@@ -48,6 +48,28 @@ def test_meta_describes_the_configured_venues_and_years(conn, config, out):
     }
 
 
+def test_fetched_range_spans_the_partitions_on_the_site(conn, config, out):
+    db.replace_partition(conn, "neurips", 2017, make_papers("neurips", 2017, [1]),
+                         "2026-08-27T10:00:00+00:00")
+    db.replace_partition(conn, "icml", 2019, make_papers("icml", 2019, [1]),
+                         "2026-12-02T15:00:00+00:00")
+    # Empty or out-of-range partitions show nothing, so they do not count.
+    db.replace_partition(conn, "icml", 2018, [], "2025-01-01T00:00:00+00:00")
+    db.replace_partition(conn, "neurips", 2016, make_papers("neurips", 2016, [1]),
+                         "2024-01-01T00:00:00+00:00")
+    db.set_meta(conn, "last_refresh", "2026-12-02T15:00:00+00:00")
+    export.export_site(conn, config, out)
+    assert read_json(out / "meta.json")["fetched_range"] == {
+        "oldest": "2026-08-27T10:00:00+00:00",
+        "newest": "2026-12-02T15:00:00+00:00",
+    }
+
+
+def test_fetched_range_is_null_when_nothing_is_exported(conn, config, out):
+    export.export_site(conn, config, out)
+    assert read_json(out / "meta.json")["fetched_range"] is None
+
+
 def test_writes_one_file_per_non_empty_partition(conn, config, out):
     seed(conn)
     summary = export.export_site(conn, config, out)

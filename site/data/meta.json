@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "version": "10676512f0b1",
+  "version": "4410699d3804",
   "source": {
     "name": "Semantic Scholar Academic Graph",
     "url": "https://www.semanticscholar.org/product/api",
@@ -9,6 +9,10 @@
     "citation": "Kinney et al. (2023). The Semantic Scholar Open Data Platform. arXiv:2301.10140. https://arxiv.org/abs/2301.10140"
   },
   "last_refresh": "2026-12-02T15:48:44+00:00",
+  "fetched_range": {
+    "oldest": "2026-12-02T15:13:25+00:00",
+    "newest": "2026-12-02T15:48:44+00:00"
+  },
   "years": {
     "min": 2017,
     "max": 2026

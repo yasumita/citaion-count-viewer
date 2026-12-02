@@ -29,6 +29,25 @@
     return "https://www.semanticscholar.org/paper/" + encodeURIComponent(ref);
   }
 
+  /*
+   * Footer text saying how current the citation counts are. A refresh can
+   * cover only some years, so different partitions may have been fetched on
+   * different days; meta.fetched_range spans them all.
+   */
+  function freshnessText(meta) {
+    var range = meta.fetched_range;
+    if (!range) {
+      return "";
+    }
+    var oldest = range.oldest.slice(0, 10);
+    var newest = range.newest.slice(0, 10);
+    if (oldest === newest) {
+      return "Citation counts as of " + newest + " (UTC).";
+    }
+    return "Citation counts fetched between " + oldest + " and " + newest +
+      " (UTC), depending on venue and year.";
+  }
+
   /* ---------------- URL query string <-> view state ---------------- */
 
   /*
@@ -151,6 +170,7 @@
 
   return {
     paperLink: paperLink,
+    freshnessText: freshnessText,
     stateFromQuery: stateFromQuery,
     queryFromState: queryFromState,
     partitionsFor: partitionsFor,

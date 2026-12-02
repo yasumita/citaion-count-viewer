@@ -174,8 +174,9 @@ def test_requests_are_always_at_least_one_second_apart(conn, config):
 
     Drives a whole refresh through every path from one request to the next --
     next page, next partition, retry after 429 (with Retry-After: 0), transport
-    error, 5xx, and a partition that fails outright -- on a fake clock that
-    only sleeping advances, and checks the gap before every request.
+    error, 5xx, a partition that fails outright, and the end-of-run retry pass
+    for a partition that ran out of retries -- on a fake clock that only
+    sleeping advances, and checks the gap before every request.
     """
     clock = [0.0]
     sent = []
@@ -187,6 +188,8 @@ def test_requests_are_always_at_least_one_second_apart(conn, config):
         httpx.Response(400, text="bad request"),  # next partition fails outright
         httpx.Response(503),
         httpx.Response(200, json={"token": None, "data": []}),
+        # The next partition runs out of retries; the retry pass fetches it.
+        *[httpx.Response(429) for _ in range(ingest.MAX_ATTEMPTS)],
     ]
 
     def handler(request):
@@ -204,8 +207,8 @@ def test_requests_are_always_at_least_one_second_apart(conn, config):
 
     assert not script, "every scripted response was used"
     assert len(results) == 9 and sum(not r.ok for r in results) == 1
+    assert len(sent) == 4 + 1 + 2 + ingest.MAX_ATTEMPTS + 5 + 1
     gaps = [later - earlier for earlier, later in zip(sent, sent[1:])]
-    assert len(gaps) == len(sent) - 1 >= 10
     assert min(gaps) >= ingest.MIN_REQUEST_INTERVAL
 
 
@@ -301,6 +304,49 @@ def test_refresh_continues_past_a_failing_partition(conn, config):
     assert sum(db.venue_counts(conn).values()) == 6
 
 
+def test_partitions_that_run_out_of_retries_get_one_more_try(conn, config):
+    """429s come in bursts; a partition that exhausted its retries is tried
+    again once at the end of the run, after a cooldown."""
+    calls = {}
+    slept = []
+
+    def handler(request):
+        venue, year = request.url.params["venue"], request.url.params["year"]
+        calls[(venue, year)] = calls.get((venue, year), 0) + 1
+        if year == "2018" and calls[(venue, year)] <= ingest.MAX_ATTEMPTS:
+            return httpx.Response(429)
+        vid = {"NeurIPS": "vid-neurips", "ICML": "vid-icml", "OpenVenue": "x"}[venue]
+        return httpx.Response(200, json={
+            "token": None,
+            "data": [record(f"{venue}-{year}", venue_id=vid, year=int(year))],
+        })
+
+    with client_for(handler) as c:
+        results = ingest.refresh(conn, config, client=c, sleeper=slept.append)
+
+    assert all(r.ok for r in results)
+    assert [r.year for r in results] == [2017, 2018, 2019] * 3  # original order kept
+    assert calls[("NeurIPS", "2018")] == ingest.MAX_ATTEMPTS + 1
+    assert slept.count(ingest.RETRY_PASS_COOLDOWN) == 1
+    assert sum(db.venue_counts(conn).values()) == 9
+
+
+def test_errors_that_would_recur_are_not_retried_at_the_end(conn, config):
+    calls = {"n": 0}
+    slept = []
+
+    def handler(request):
+        calls["n"] += 1
+        return httpx.Response(400, text="bad request")
+
+    with client_for(handler) as c:
+        results = ingest.refresh(conn, config, client=c, sleeper=slept.append)
+
+    assert calls["n"] == 9  # one request per partition, no retry pass
+    assert not any(r.ok or r.retryable for r in results)
+    assert ingest.RETRY_PASS_COOLDOWN not in slept
+
+
 def test_a_paper_is_stored_once_even_if_two_venues_claim_it(conn, config):
     """paper_id is the primary key, so a paper can never appear twice in a list.
 
@@ -321,8 +367,7 @@ def test_a_paper_is_stored_once_even_if_two_venues_claim_it(conn, config):
         ingest.refresh(conn, config, venue_keys=["neurips"], year_from=2017,
                        year_to=2017, client=c, sleeper=lambda s: None)
 
-    rows = db.list_papers(conn, ["neurips", "openvenue"], 2017, 2017, limit=100)
-    assert len(rows) == 1
+    assert conn.execute("SELECT COUNT(*) FROM papers").fetchone()[0] == 1
 
 
 def test_malformed_json_on_200_is_retried_not_fatal():

@@ -394,11 +394,10 @@
       buildYearSelects();
       buildPageSizes();
 
-      if (meta.last_refresh) {
-        el.lastRefresh.textContent =
-          "Last updated " + meta.last_refresh.replace("T", " ").replace("+00:00", "") +
-          " UTC • " + fmt(meta.total_papers) + " papers indexed.";
-      }
+      el.lastRefresh.textContent = [
+        Q.freshnessText(meta),
+        fmt(meta.total_papers) + " papers indexed."
+      ].filter(Boolean).join(" ");
 
       window.addEventListener("popstate", function () {
         readUrl();

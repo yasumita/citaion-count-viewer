@@ -37,6 +37,22 @@ process.stdin.on("data", (d) => { input += d; }).on("end", () => {
 """
 
 
+CALL = r"""
+const Q = require(process.argv[1]);
+const [fn, ...args] = JSON.parse(process.argv[2]);
+process.stdout.write(JSON.stringify(Q[fn](...args)));
+"""
+
+
+def call(fn, *args):
+    """Call one exported query.js function under Node and return its result."""
+    result = subprocess.run(
+        [NODE, "-e", CALL, str(QUERY_JS), json.dumps([fn, *args])],
+        capture_output=True, text=True, check=True,
+    )
+    return json.loads(result.stdout)
+
+
 def seed(conn):
     db.replace_partition(conn, "neurips", 2017, make_papers("neurips", 2017, [100, 50, 5]), "t")
     db.replace_partition(conn, "neurips", 2018, make_papers("neurips", 2018, [200, 1]), "t")
@@ -191,3 +207,20 @@ def test_paging_over_ties_never_repeats_or_drops_a_paper(conn, site, order):
         assert result["page"]["total_pages"] == 6
         seen.extend(i["ref"] for i in result["page"]["items"])
     assert len(seen) == 60 and len(set(seen)) == 60
+
+
+def test_freshness_names_one_date_when_every_partition_was_fetched_that_day():
+    meta = {"fetched_range": {"oldest": "2026-12-02T15:13:25+00:00",
+                              "newest": "2026-12-02T15:48:44+00:00"}}
+    assert call("freshnessText", meta) == "Citation counts as of 2026-12-02 (UTC)."
+
+
+def test_freshness_names_the_span_after_a_partial_refresh():
+    meta = {"fetched_range": {"oldest": "2026-08-27T17:20:55+00:00",
+                              "newest": "2026-12-02T15:48:44+00:00"}}
+    text = call("freshnessText", meta)
+    assert "between 2026-08-27 and 2026-12-02" in text
+
+
+def test_freshness_is_empty_without_a_range():
+    assert call("freshnessText", {"fetched_range": None}) == ""

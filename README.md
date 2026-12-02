@@ -119,13 +119,18 @@ Refreshing replaces one `(venue, year)` partition at a time inside a single tran
 run can be interrupted and repeated safely, and papers that Semantic Scholar has since
 reclassified do not linger as stale rows.
 
+A partition that still gets HTTP 429 after its retries is tried once more at the end of the
+run, after a 60-second pause (rate limits come in bursts). Anything still failing after that
+is listed at the end, keeps its previous data, and can be re-run with `--venue`/`--year-from`
+/`--year-to`; check with `cvadmin status`.
+
 ### Updating the published data
 
 Keeping citation counts current usually just means re-running the recent years periodically,
 then exporting and pushing:
 
 ```bash
-uv run cvadmin refresh --year-from 2024 --year-to 2026
+uv run --env-file .env cvadmin refresh --year-from 2024 --year-to 2026
 uv run cvadmin export
 git add site/data
 git commit -m "Refresh paper data"
@@ -136,6 +141,11 @@ git push
 disappear), but its output is deterministic: rows are ordered by paper id, one per line, so the
 commit only touches the rows whose citation counts actually changed. It warns when a configured
 `(venue, year)` was never ingested.
+
+(Drop `--env-file .env` if you have no API key; without one, expect many more partitions to
+fail on rate limits.) Because a refresh like this leaves older years as they were, the site's
+footer shows the range of dates the displayed citation counts were fetched on, not just the
+time of the last run.
 
 Visitors see the new data on their next page load: `meta.json` is always revalidated, and
 partition files are fetched with the export's version in the URL, so browsers never mix cached
@@ -274,7 +284,7 @@ real export; it is skipped when `node` is not on the `PATH`.
 
 | File | Contents |
 |---|---|
-| `meta.json` | Venues (with paper counts), year bounds, page sizes, last refresh time, the export `version`, and the paper count of every non-empty `(venue, year)` partition |
+| `meta.json` | Venues (with paper counts), year bounds, page sizes, last refresh time, `fetched_range` (oldest and newest fetch time of the partitions shown), the export `version`, the data `source` and license, and the paper count of every non-empty `(venue, year)` partition |
 | `papers/<venue>/<year>.json` | `{"venue", "year", "papers": [[title, citation_count, ref], ...]}` |
 
 `ref` is what the title links to, in compact form: `arXiv:<id>` for

@@ -36,13 +36,24 @@ PAGE_LIMIT = 1000
 MIN_REQUEST_INTERVAL = 1.0  # seconds; S2's per-key limit
 REQUEST_PAUSE = 1.5         # seconds; the limit plus margin
 MAX_ATTEMPTS = 6
+# Partitions that still fail after MAX_ATTEMPTS get one more try at the end of
+# the run, after this pause: 429s come in bursts, so they often succeed then.
+RETRY_PASS_COOLDOWN = 60.0  # seconds
 BASE_BACKOFF = 4.0       # seconds; doubles per attempt
 MAX_BACKOFF = 90.0
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
 
 class IngestError(Exception):
-    """A partition could not be fetched after exhausting retries."""
+    """A partition could not be fetched.
+
+    ``transient`` marks failures that only ran out of retries (rate limits,
+    outages), as opposed to errors that would recur, such as HTTP 400.
+    """
+
+    def __init__(self, message: str, transient: bool = False):
+        super().__init__(message)
+        self.transient = transient
 
 
 @dataclass
@@ -51,6 +62,7 @@ class PartitionResult:
     year: int
     count: int
     error: str | None = None
+    retryable: bool = False  # failed only because retries ran out
 
     @property
     def ok(self) -> bool:
@@ -117,7 +129,7 @@ def _get_page(client: httpx.Client, params: dict, sleeper=time.sleep) -> dict:
             delay = _sleep_for(attempt, None)
             log.warning("  %s -- retrying in %.1fs", last_error, delay)
             sleeper(delay)
-    raise IngestError(f"gave up after {MAX_ATTEMPTS} attempts: {last_error}")
+    raise IngestError(f"gave up after {MAX_ATTEMPTS} attempts: {last_error}", transient=True)
 
 
 def parse_paper(record: dict, venue: Venue) -> Paper | None:
@@ -206,6 +218,20 @@ def iter_partitions(
             yield venue, year
 
 
+def _refresh_partition(
+    conn, client: httpx.Client, venue: Venue, year: int, label: str, sleeper,
+) -> PartitionResult:
+    try:
+        papers = fetch_partition(client, venue, year, sleeper=sleeper)
+    except IngestError as exc:
+        log.error("%s FAILED: %s", label, exc)
+        return PartitionResult(venue.key, year, 0, str(exc), retryable=exc.transient)
+    fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    count = replace_partition(conn, venue.key, year, papers, fetched_at)
+    log.info("%s -> %d papers", label, count)
+    return PartitionResult(venue.key, year, count)
+
+
 def refresh(
     conn,
     config: AppConfig,
@@ -219,7 +245,8 @@ def refresh(
 
     A partition that fails is recorded and skipped rather than aborting the run:
     a full refresh takes many minutes, and one rate-limited venue-year should
-    not cost all the others.
+    not cost all the others. Partitions that only ran out of retries get one
+    more try at the end, after RETRY_PASS_COOLDOWN.
     """
     year_from = config.year_min if year_from is None else year_from
     year_to = config.year_max if year_to is None else year_to
@@ -230,19 +257,24 @@ def refresh(
     results: list[PartitionResult] = []
     try:
         for i, (venue, year) in enumerate(partitions, start=1):
-            label = f"[{i}/{len(partitions)}] {venue.label} {year}"
-            try:
-                papers = fetch_partition(client, venue, year, sleeper=sleeper)
-            except IngestError as exc:
-                log.error("%s FAILED: %s", label, exc)
-                results.append(PartitionResult(venue.key, year, 0, str(exc)))
-            else:
-                fetched_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                count = replace_partition(conn, venue.key, year, papers, fetched_at)
-                log.info("%s -> %d papers", label, count)
-                results.append(PartitionResult(venue.key, year, count))
-            if i < len(partitions):
+            if i > 1:
                 sleeper(REQUEST_PAUSE)
+            label = f"[{i}/{len(partitions)}] {venue.label} {year}"
+            results.append(_refresh_partition(conn, client, venue, year, label, sleeper))
+
+        retry = [i for i, r in enumerate(results) if r.retryable]
+        if retry:
+            log.info(
+                "%d partition(s) ran out of retries; trying them once more in %.0fs",
+                len(retry), RETRY_PASS_COOLDOWN,
+            )
+            sleeper(RETRY_PASS_COOLDOWN)
+            for n, i in enumerate(retry, start=1):
+                if n > 1:
+                    sleeper(REQUEST_PAUSE)
+                venue, year = partitions[i]
+                label = f"[retry {n}/{len(retry)}] {venue.label} {year}"
+                results[i] = _refresh_partition(conn, client, venue, year, label, sleeper)
     finally:
         if owns_client:
             client.close()

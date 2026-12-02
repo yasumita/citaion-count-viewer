@@ -11,7 +11,7 @@ from __future__ import annotations
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Iterable
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS papers (
@@ -151,54 +151,6 @@ def _to_paper(r: sqlite3.Row) -> Paper:
         url=r["url"],
         arxiv_id=r["arxiv_id"],
     )
-
-
-def _where(venue_keys: Sequence[str], year_from: int, year_to: int) -> tuple[str, list]:
-    placeholders = ", ".join("?" for _ in venue_keys)
-    clause = f"WHERE venue_key IN ({placeholders}) AND year BETWEEN ? AND ?"
-    return clause, [*venue_keys, year_from, year_to]
-
-
-def count_papers(
-    conn: sqlite3.Connection,
-    venue_keys: Sequence[str],
-    year_from: int,
-    year_to: int,
-) -> int:
-    if not venue_keys:
-        return 0
-    clause, params = _where(venue_keys, year_from, year_to)
-    row = conn.execute(f"SELECT COUNT(*) AS n FROM papers {clause}", params).fetchone()
-    return int(row["n"])
-
-
-def list_papers(
-    conn: sqlite3.Connection,
-    venue_keys: Sequence[str],
-    year_from: int,
-    year_to: int,
-    order: str = "desc",
-    limit: int = 50,
-    offset: int = 0,
-) -> list[Paper]:
-    """Page of papers ordered by citation count.
-
-    ``paper_id`` is a secondary sort key so the ordering is *total*: citation
-    counts tie constantly at the low end, and without a stable tiebreak SQLite
-    may order tied rows differently between the queries backing two pages,
-    which would duplicate some rows and skip others as the user pages through.
-    """
-    if not venue_keys:
-        return []
-    direction = "ASC" if order == "asc" else "DESC"
-    clause, params = _where(venue_keys, year_from, year_to)
-    sql = (
-        f"SELECT {_PAPER_COLUMNS} FROM papers {clause}"
-        f" ORDER BY citation_count {direction}, paper_id ASC"
-        " LIMIT ? OFFSET ?"
-    )
-    rows = conn.execute(sql, [*params, limit, offset]).fetchall()
-    return [_to_paper(r) for r in rows]
 
 
 def partition_papers(conn: sqlite3.Connection, venue_key: str, year: int) -> list[Paper]:
