@@ -1,9 +1,9 @@
-"""SQLite schema, connections, and the paper listing query.
+"""SQLite schema, connections, and the paper queries.
 
-The read/write split here is what enforces the "data updates require admin"
-requirement: :func:`connect_ro` hands out a connection opened with SQLite's
-``mode=ro`` URI, so the web process is *structurally* unable to modify the
-database. Only the admin CLI calls :func:`connect_rw`.
+The database is the admin's working copy; the public site never touches it and
+is built from it by ``cvadmin export``. Only ``cvadmin refresh``/``init`` open it
+with :func:`connect_rw`; the export and ``status`` use :func:`connect_ro`, which
+opens SQLite's ``mode=ro`` URI and so cannot modify the data.
 """
 
 from __future__ import annotations
@@ -72,7 +72,7 @@ def connect_rw(path: str | Path) -> sqlite3.Connection:
 
 
 def connect_ro(path: str | Path) -> sqlite3.Connection:
-    """Read-only connection. Used by the web app so it cannot mutate data."""
+    """Read-only connection, for commands that must not mutate data."""
     path = Path(path)
     if not path.exists():
         raise DatabaseMissing(
@@ -138,6 +138,21 @@ def get_meta(conn: sqlite3.Connection, key: str) -> str | None:
     return row["value"] if row else None
 
 
+_PAPER_COLUMNS = "paper_id, title, venue_key, year, citation_count, url, arxiv_id"
+
+
+def _to_paper(r: sqlite3.Row) -> Paper:
+    return Paper(
+        paper_id=r["paper_id"],
+        title=r["title"],
+        venue_key=r["venue_key"],
+        year=r["year"],
+        citation_count=r["citation_count"],
+        url=r["url"],
+        arxiv_id=r["arxiv_id"],
+    )
+
+
 def _where(venue_keys: Sequence[str], year_from: int, year_to: int) -> tuple[str, list]:
     placeholders = ", ".join("?" for _ in venue_keys)
     clause = f"WHERE venue_key IN ({placeholders}) AND year BETWEEN ? AND ?"
@@ -178,24 +193,26 @@ def list_papers(
     direction = "ASC" if order == "asc" else "DESC"
     clause, params = _where(venue_keys, year_from, year_to)
     sql = (
-        "SELECT paper_id, title, venue_key, year, citation_count, url, arxiv_id"
-        f" FROM papers {clause}"
+        f"SELECT {_PAPER_COLUMNS} FROM papers {clause}"
         f" ORDER BY citation_count {direction}, paper_id ASC"
         " LIMIT ? OFFSET ?"
     )
     rows = conn.execute(sql, [*params, limit, offset]).fetchall()
-    return [
-        Paper(
-            paper_id=r["paper_id"],
-            title=r["title"],
-            venue_key=r["venue_key"],
-            year=r["year"],
-            citation_count=r["citation_count"],
-            url=r["url"],
-            arxiv_id=r["arxiv_id"],
-        )
-        for r in rows
-    ]
+    return [_to_paper(r) for r in rows]
+
+
+def partition_papers(conn: sqlite3.Connection, venue_key: str, year: int) -> list[Paper]:
+    """Every paper of one (venue, year), ordered by ``paper_id``.
+
+    The fixed order keeps the exported file stable between refreshes, so only
+    rows whose data actually changed show up in a diff.
+    """
+    rows = conn.execute(
+        f"SELECT {_PAPER_COLUMNS} FROM papers"
+        " WHERE venue_key = ? AND year = ? ORDER BY paper_id",
+        (venue_key, year),
+    ).fetchall()
+    return [_to_paper(r) for r in rows]
 
 
 def venue_counts(conn: sqlite3.Connection) -> dict[str, int]:

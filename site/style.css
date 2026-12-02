@@ -179,6 +179,7 @@ td.col-title a:hover { color: var(--accent); text-decoration: underline; }
 
 .site-footer { margin-top: 2rem; color: var(--muted); font-size: .85rem; }
 .site-footer a { color: var(--accent); }
+.site-footer .license { font-size: .8rem; }
 
 body.loading .table-wrap { opacity: .55; }
 

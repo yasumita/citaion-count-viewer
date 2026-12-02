@@ -1,27 +1,34 @@
 """Loads the venue/year registry from ``config/venues.toml``.
 
 This module is the only reader of the TOML file. Everything else -- ingestion,
-the HTTP API, and (via /api/meta) the frontend -- takes its notion of "which
-venues and years exist" from here, so extending the app means editing the TOML
-and nothing else.
+the static export, and (via the exported meta.json) the frontend -- takes its
+notion of "which venues and years exist" from here, so extending the app means
+editing the TOML and nothing else.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import tomllib
 from dataclasses import dataclass, field
-from functools import lru_cache
 from pathlib import Path
 
-# Page sizes offered in the UI. The API rejects anything outside this set so a
-# hand-crafted request cannot ask for an unbounded page.
+# Page sizes offered in the UI. They are exported to meta.json, and the frontend
+# falls back to the default for any other value found in a shared URL.
 PAGE_SIZES: tuple[int, ...] = (10, 20, 50, 100)
 DEFAULT_PAGE_SIZE = 50
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "venues.toml"
 DEFAULT_DB_PATH = PROJECT_ROOT / "data" / "papers.db"
+# The static site GitHub Pages serves; `cvadmin export` writes its data/ folder.
+SITE_DIR = PROJECT_ROOT / "site"
+DEFAULT_EXPORT_DIR = SITE_DIR / "data"
+
+# Venue keys become export file names and items of the comma-separated
+# ?venues= URL parameter, so they are restricted to characters safe in both.
+_VENUE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 
 
 class ConfigError(Exception):
@@ -93,6 +100,10 @@ def _parse(raw: dict, source: str) -> AppConfig:
             raise ConfigError(f"{source}: [[venue]] #{i + 1} is missing {exc}") from exc
         if not key or not label:
             raise ConfigError(f"{source}: [[venue]] #{i + 1} has an empty key or label")
+        if not _VENUE_KEY.fullmatch(key):
+            raise ConfigError(
+                f"{source}: venue key {key!r} may only contain letters, digits, '-' and '_'"
+            )
         if key in seen:
             raise ConfigError(f"{source}: duplicate venue key {key!r}")
         seen.add(key)
@@ -118,12 +129,6 @@ def load_config(path: str | os.PathLike[str] | None = None) -> AppConfig:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{config_path}: invalid TOML: {exc}") from exc
     return _parse(raw, str(config_path))
-
-
-@lru_cache(maxsize=1)
-def get_config() -> AppConfig:
-    """Process-wide cached config, used by the long-lived web app."""
-    return load_config()
 
 
 def db_path() -> Path:

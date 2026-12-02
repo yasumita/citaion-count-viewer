@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Citation Count Viewer</title>
   <meta name="description" content="Browse papers from selected venues sorted by citation count." />
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <header class="site-header">
@@ -80,11 +80,19 @@
 
   <footer class="site-footer">
     <p>
-      Data from <a href="https://www.semanticscholar.org/" target="_blank" rel="noopener noreferrer">Semantic Scholar</a>,
-      stored locally. <span id="last-refresh"></span>
+      Data from <a href="https://www.semanticscholar.org/" target="_blank" rel="noopener noreferrer">Semantic Scholar</a>.
+      <span id="last-refresh"></span>
+    </p>
+    <p class="license">
+      Paper records come from the
+      <a href="https://www.semanticscholar.org/product/api" target="_blank" rel="noopener noreferrer">Semantic Scholar Academic Graph</a>,
+      licensed under
+      <a href="https://opendatacommons.org/licenses/by/1.0/" target="_blank" rel="noopener noreferrer">ODC-BY 1.0</a>.
+      Kinney et al., &ldquo;<a href="https://arxiv.org/abs/2301.10140" target="_blank" rel="noopener noreferrer">The Semantic Scholar Open Data Platform</a>,&rdquo; 2023.
     </p>
   </footer>
 
-  <script src="/static/app.js"></script>
+  <script src="query.js"></script>
+  <script src="app.js"></script>
 </body>
 </html>

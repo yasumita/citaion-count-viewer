@@ -1,8 +1,10 @@
-"""Administrator CLI -- the only way to modify the paper database.
+"""Administrator CLI -- the only way to modify the paper data.
 
-The web application has no route that writes, and opens SQLite read-only, so
-refreshing data requires shell access to the host as a user who can write the
-database file. That is the whole of the "admin privileges" boundary; see README.
+The published site is static files on GitHub Pages: it holds no credentials and
+has nothing that writes. Its data changes only when an administrator runs
+``refresh`` (needs the local database) and ``export``, then pushes the result
+(needs push access to the repository). That is the whole of the "admin
+privileges" boundary; see README.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ import logging
 import sys
 
 from . import db
-from .config import ConfigError, db_path, load_config
+from .config import DEFAULT_EXPORT_DIR, ConfigError, db_path, load_config
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -125,6 +127,37 @@ def cmd_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_export(args: argparse.Namespace) -> int:
+    from . import export
+
+    config = load_config(args.config)
+    try:
+        conn = db.connect_ro(args.db)
+    except db.DatabaseMissing as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    try:
+        summary = export.export_site(conn, config, args.out)
+    except export.ExportError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        conn.close()
+
+    print(
+        f"exported {summary.papers} papers in {summary.partitions} partitions to "
+        f"{summary.out_dir} ({summary.size_bytes / 1e6:.1f} MB, version {summary.version})"
+    )
+    if summary.never_ingested:
+        print(
+            f"warning: {len(summary.never_ingested)} configured partition(s) were never "
+            "ingested and are absent from the site; run 'cvadmin refresh' first",
+            file=sys.stderr,
+        )
+    print("commit and push the export directory to publish it")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cvadmin",
@@ -147,6 +180,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_refresh.add_argument("--year-from", type=int, default=None)
     p_refresh.add_argument("--year-to", type=int, default=None)
     p_refresh.set_defaults(func=cmd_refresh)
+
+    p_export = sub.add_parser(
+        "export", help="write the static JSON the GitHub Pages site reads",
+    )
+    p_export.add_argument(
+        "--out", default=DEFAULT_EXPORT_DIR,
+        help="output directory, replaced as a whole (default: site/data)",
+    )
+    p_export.set_defaults(func=cmd_export)
 
     p_status = sub.add_parser("status", help="show what is stored")
     p_status.add_argument("--venue-ids", action="store_true", help=argparse.SUPPRESS)

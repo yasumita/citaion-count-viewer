@@ -27,8 +27,14 @@ BULK_URL = "https://api.semanticscholar.org/graph/v1/paper/search/bulk"
 FIELDS = "paperId,title,year,venue,publicationVenue,citationCount,externalIds"
 PAGE_LIMIT = 1000
 
-# Tuned for the unauthenticated shared pool; an API key lets you lower these.
-REQUEST_PAUSE = 1.5      # seconds between successful requests
+# Semantic Scholar allows an API key "1 request per second, cumulative across
+# all endpoints". Every path from one request to the next -- the next page, the
+# next partition, a retry -- waits at least REQUEST_PAUSE after the previous
+# request *finished*, so requests reach S2 at least that far apart however the
+# network delays them. Keep REQUEST_PAUSE above MIN_REQUEST_INTERVAL, with or
+# without a key, and never run two refreshes with the same key at once.
+MIN_REQUEST_INTERVAL = 1.0  # seconds; S2's per-key limit
+REQUEST_PAUSE = 1.5         # seconds; the limit plus margin
 MAX_ATTEMPTS = 6
 BASE_BACKOFF = 4.0       # seconds; doubles per attempt
 MAX_BACKOFF = 90.0
@@ -61,14 +67,21 @@ def build_client(timeout: float = 60.0) -> httpx.Client:
 
 
 def _sleep_for(attempt: int, retry_after: str | None) -> float:
-    """Backoff delay, honoring Retry-After when the server sends one."""
+    """Backoff delay, honoring Retry-After when the server sends one.
+
+    Never shorter than REQUEST_PAUSE: a retry is a request too, so it keeps to
+    the rate limit even if the server answers ``Retry-After: 0``.
+    """
+    delay = None
     if retry_after:
         try:
-            return min(float(retry_after), MAX_BACKOFF)
+            delay = float(retry_after)
         except ValueError:
             pass
-    delay = min(BASE_BACKOFF * (2 ** attempt), MAX_BACKOFF)
-    return delay * (0.7 + 0.6 * random.random())  # jitter: avoid lockstep retries
+    if delay is None:
+        # jitter: avoid lockstep retries
+        delay = BASE_BACKOFF * (2 ** attempt) * (0.7 + 0.6 * random.random())
+    return min(max(delay, REQUEST_PAUSE), MAX_BACKOFF)
 
 
 def _get_page(client: httpx.Client, params: dict, sleeper=time.sleep) -> dict:

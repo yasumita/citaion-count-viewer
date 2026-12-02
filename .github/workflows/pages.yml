@@ -1,0 +1,71 @@
+# Publishes site/ to GitHub Pages.
+#
+# The site is plain static files: site/data/ is generated locally with
+# `cvadmin export` and committed, so this workflow builds nothing and only
+# uploads the folder. One-time setup: Settings -> Pages -> Build and
+# deployment -> Source: "GitHub Actions".
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time; let an in-progress one finish rather than cancel it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check the exported data is complete
+        run: |
+          python3 - <<'EOF'
+          import json, pathlib, sys
+
+          data = pathlib.Path("site/data")
+          meta_path = data / "meta.json"
+          if not meta_path.is_file():
+              sys.exit("site/data/meta.json is missing: run 'uv run cvadmin export' "
+                       "and commit site/data/")
+          meta = json.loads(meta_path.read_text(encoding="utf-8"))
+          missing = [
+              f"{venue}/{year}.json"
+              for venue, years in meta["partitions"].items()
+              for year in years
+              if not (data / "papers" / venue / f"{year}.json").is_file()
+          ]
+          if missing:
+              sys.exit("partition files listed in meta.json are not committed: "
+                       + ", ".join(missing))
+          print(f"{meta['total_papers']} papers, export version {meta['version']}, "
+                f"last refresh {meta['last_refresh']}")
+          EOF
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

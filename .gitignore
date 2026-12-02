@@ -7,3 +7,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.egg-info/
+# staging/backup dirs `cvadmin export` leaves only if it crashes
+.export-*/
+# local secrets, e.g. S2_API_KEY (load with `uv run --env-file .env ...`)
+.env

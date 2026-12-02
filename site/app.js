@@ -1,11 +1,16 @@
 /*
  * Citation Count Viewer -- frontend.
  *
- * Every control is built from /api/meta at load time, so adding a venue or
- * widening the year range in config/venues.toml needs no change here.
+ * Every control is built from data/meta.json at load time, so adding a venue
+ * or widening the year range in config/venues.toml needs no change here.
+ * Paper data is fetched per (venue, year) partition as the filters need it;
+ * the query logic itself lives in query.js.
  */
 (function () {
   "use strict";
+
+  var DATA_FORMAT = 1;  // the meta.json "format" this script understands
+  var Q = window.CCVQuery;
 
   var meta = null;
   var state = {
@@ -16,7 +21,10 @@
     pageSize: 50,
     page: 1
   };
-  var inFlight = null;
+  var loaded = {};        // "venue/year" -> rows, once fetched
+  var loading = {};       // "venue/year" -> Promise of rows, so each is requested once
+  var sortedCache = { key: null, papers: null };
+  var generation = 0;     // bumped per refresh so stale loads don't render
 
   var el = {
     toggles: document.getElementById("venue-toggles"),
@@ -42,48 +50,11 @@
   /* ---------- URL state: makes any view shareable and Back work ---------- */
 
   function readUrl() {
-    var q = new URLSearchParams(window.location.search);
-    var keys = meta.venues.map(function (v) { return v.key; });
-
-    if (q.has("venues")) {
-      var raw = q.get("venues");
-      state.venues = raw === "" ? [] : raw.split(",").filter(function (k) {
-        return keys.indexOf(k) !== -1;
-      });
-    } else {
-      state.venues = keys.slice();
-    }
-
-    var years = meta.years;
-    function year(name, fallback) {
-      var v = parseInt(q.get(name), 10);
-      return (!isNaN(v) && v >= years.min && v <= years.max) ? v : fallback;
-    }
-    state.yearFrom = year("year_from", years.min);
-    state.yearTo = year("year_to", years.max);
-    if (state.yearFrom > state.yearTo) {
-      state.yearTo = state.yearFrom;
-    }
-
-    state.order = q.get("order") === "asc" ? "asc" : "desc";
-
-    var size = parseInt(q.get("page_size"), 10);
-    state.pageSize = meta.page_sizes.indexOf(size) !== -1
-      ? size : meta.default_page_size;
-
-    var page = parseInt(q.get("page"), 10);
-    state.page = (!isNaN(page) && page >= 1) ? page : 1;
+    state = Q.stateFromQuery(meta, window.location.search);
   }
 
   function writeUrl(replace) {
-    var q = new URLSearchParams();
-    q.set("venues", state.venues.join(","));
-    q.set("year_from", state.yearFrom);
-    q.set("year_to", state.yearTo);
-    q.set("order", state.order);
-    q.set("page_size", state.pageSize);
-    q.set("page", state.page);
-    var url = window.location.pathname + "?" + q.toString();
+    var url = window.location.pathname + "?" + Q.queryFromState(state);
     if (replace) {
       window.history.replaceState(null, "", url);
     } else {
@@ -258,7 +229,7 @@
       var title = document.createElement("td");
       title.className = "col-title";
       var a = document.createElement("a");
-      a.href = item.link;
+      a.href = Q.paperLink(item.ref);
       a.target = "_blank";
       a.rel = "noopener noreferrer";
       a.textContent = item.title;   // textContent, never innerHTML: titles are data
@@ -312,57 +283,111 @@
 
   /* ------------------------------- fetching ----------------------------- */
 
+  function partKey(part) {
+    return part.venue + "/" + part.year;
+  }
+
+  function loadPartition(part) {
+    var key = partKey(part);
+    if (!loading[key]) {
+      // The version changes with every export, so a browser never mixes
+      // cached partitions from an older export with the current meta.json.
+      var url = "data/papers/" + encodeURIComponent(part.venue) + "/" + part.year +
+        ".json?v=" + encodeURIComponent(meta.version);
+      loading[key] = fetch(url)
+        .then(function (r) {
+          if (!r.ok) { throw new Error("could not load " + key + " (HTTP " + r.status + ")"); }
+          return r.json();
+        })
+        .then(function (body) {
+          loaded[key] = body.papers;
+          return body.papers;
+        })
+        .catch(function (err) {
+          delete loading[key];  // let the next refresh retry it
+          throw err;
+        });
+    }
+    return loading[key];
+  }
+
+  function sortedFor(parts) {
+    var key = state.order + "|" + parts.map(partKey).join(",");
+    if (sortedCache.key !== key) {
+      sortedCache = {
+        key: key,
+        papers: Q.sortPapers(meta, parts, function (p) { return loaded[partKey(p)]; }, state.order)
+      };
+    }
+    return sortedCache.papers;
+  }
+
+  function show(parts) {
+    render(Q.pageOf(sortedFor(parts), state.page, state.pageSize));
+    writeUrl(true);  // the page may have been clamped to the last one
+  }
+
+  function showError(message) {
+    el.table.hidden = true;
+    el.empty.hidden = false;
+    el.empty.textContent = message;
+    el.summary.textContent = "";
+    renderPager(el.pagerTop, { total: 0 });
+    renderPager(el.pagerBottom, { total: 0 });
+  }
+
   function refresh(replaceHistory) {
     writeUrl(!!replaceHistory);
 
-    // Abort any request still in flight: filters can change faster than the
-    // server answers, and a stale response must not overwrite a newer one.
-    if (inFlight) { inFlight.abort(); }
-    var controller = new AbortController();
-    inFlight = controller;
-    document.body.classList.add("loading");
+    // Filters can change faster than partitions download; the generation
+    // check keeps a slow, older load from overwriting a newer view.
+    var gen = ++generation;
+    var parts = Q.partitionsFor(meta, state.venues, state.yearFrom, state.yearTo);
+    var pending = parts.filter(function (p) { return !loaded[partKey(p)]; });
+    document.body.classList.toggle("loading", pending.length > 0);
+    if (pending.length === 0) {
+      show(parts);
+      return;
+    }
 
-    var q = new URLSearchParams();
-    q.set("venues", state.venues.join(","));
-    q.set("year_from", state.yearFrom);
-    q.set("year_to", state.yearTo);
-    q.set("order", state.order);
-    q.set("page", state.page);
-    q.set("page_size", state.pageSize);
-
-    fetch("/api/papers?" + q.toString(), { signal: controller.signal })
-      .then(function (r) {
-        if (!r.ok) { return r.json().then(function (b) { throw new Error(b.detail || r.statusText); }); }
-        return r.json();
-      })
-      .then(function (data) {
-        if (controller !== inFlight) { return; }
-        render(data);
-        writeUrl(true);  // page may have been clamped server-side
+    var done = 0;
+    el.summary.textContent = "Loading papers…";
+    Promise.all(pending.map(function (p) {
+      return loadPartition(p).then(function () {
+        done++;
+        if (gen === generation) {
+          el.summary.textContent = "Loading papers… " + done + " / " + pending.length;
+        }
+      });
+    }))
+      .then(function () {
+        if (gen === generation) { show(parts); }
       })
       .catch(function (err) {
-        if (err.name === "AbortError") { return; }
-        el.table.hidden = true;
-        el.empty.hidden = false;
-        el.empty.textContent = "Error: " + err.message;
-        el.summary.textContent = "";
+        if (gen === generation) { showError("Error: " + err.message); }
       })
       .finally(function () {
-        if (controller === inFlight) {
-          inFlight = null;
-          document.body.classList.remove("loading");
-        }
+        if (gen === generation) { document.body.classList.remove("loading"); }
       });
   }
 
   /* -------------------------------- boot -------------------------------- */
 
-  fetch("/api/meta")
+  // no-cache: revalidate on every visit, so a new export shows up at once
+  // instead of after the host's cache lifetime.
+  fetch("data/meta.json", { cache: "no-cache" })
     .then(function (r) {
-      if (!r.ok) { return r.json().then(function (b) { throw new Error(b.detail || r.statusText); }); }
+      if (!r.ok) {
+        throw new Error(r.status === 404
+          ? "data/meta.json not found. An administrator must run 'cvadmin export'."
+          : "HTTP " + r.status);
+      }
       return r.json();
     })
     .then(function (data) {
+      if (data.format !== DATA_FORMAT) {
+        throw new Error("unsupported data format " + data.format + "; try reloading the page");
+      }
       meta = data;
       readUrl();
       buildVenues();
@@ -388,9 +413,6 @@
       refresh(true);
     })
     .catch(function (err) {
-      el.summary.textContent = "";
-      el.table.hidden = true;
-      el.empty.hidden = false;
-      el.empty.textContent = "Could not load configuration: " + err.message;
+      showError("Could not load configuration: " + err.message);
     });
 })();

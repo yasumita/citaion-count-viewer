@@ -158,6 +158,57 @@ def test_honors_retry_after_header():
     assert slept == [7.0]
 
 
+@pytest.mark.parametrize("header", ["0", "0.2", "-5"])
+def test_retry_after_shorter_than_the_rate_limit_is_raised_to_it(header):
+    slept = []
+    responses = [httpx.Response(429, headers={"Retry-After": header}),
+                 httpx.Response(200, json={"token": None, "data": []})]
+
+    with client_for(lambda request: responses.pop(0)) as c:
+        ingest.fetch_partition(c, NEURIPS, 2020, sleeper=slept.append)
+    assert slept == [ingest.REQUEST_PAUSE]
+
+
+def test_requests_are_always_at_least_one_second_apart(conn, config):
+    """S2 allows an API key 1 request/second across all endpoints.
+
+    Drives a whole refresh through every path from one request to the next --
+    next page, next partition, retry after 429 (with Retry-After: 0), transport
+    error, 5xx, and a partition that fails outright -- on a fake clock that
+    only sleeping advances, and checks the gap before every request.
+    """
+    clock = [0.0]
+    sent = []
+    script = [
+        httpx.Response(429, headers={"Retry-After": "0"}),
+        httpx.ConnectError("boom"),
+        httpx.Response(200, json={"token": "t2", "data": [record("a")]}),
+        httpx.Response(200, json={"token": None, "data": [record("b")]}),
+        httpx.Response(400, text="bad request"),  # next partition fails outright
+        httpx.Response(503),
+        httpx.Response(200, json={"token": None, "data": []}),
+    ]
+
+    def handler(request):
+        sent.append(clock[0])
+        step = script.pop(0) if script else httpx.Response(200, json={"data": []})
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+    def sleeper(seconds):
+        clock[0] += seconds
+
+    with client_for(handler) as c:
+        results = ingest.refresh(conn, config, client=c, sleeper=sleeper)
+
+    assert not script, "every scripted response was used"
+    assert len(results) == 9 and sum(not r.ok for r in results) == 1
+    gaps = [later - earlier for earlier, later in zip(sent, sent[1:])]
+    assert len(gaps) == len(sent) - 1 >= 10
+    assert min(gaps) >= ingest.MIN_REQUEST_INTERVAL
+
+
 def test_gives_up_after_max_attempts():
     def handler(request):
         return httpx.Response(429)

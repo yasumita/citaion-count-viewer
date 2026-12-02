@@ -72,6 +72,9 @@ def test_clamp_year(tmp_path):
     ('[years]\nmin=2020\nmax=2010\n[[venue]]\nkey="a"\nlabel="A"\n', "exceeds max"),
     ('[years]\nmin=2017\nmax=2020\n', "no [[venue]]"),
     ('[years]\nmin=2017\nmax=2020\n[[venue]]\nkey="a"\nlabel="A"\n[[venue]]\nkey="a"\nlabel="B"\n', "duplicate"),
+    # Keys become export file names and items of the comma-separated ?venues=.
+    ('[years]\nmin=2017\nmax=2020\n[[venue]]\nkey="a,b"\nlabel="A"\n', "may only contain"),
+    ('[years]\nmin=2017\nmax=2020\n[[venue]]\nkey="../a"\nlabel="A"\n', "may only contain"),
 ])
 def test_rejects_malformed_config(tmp_path, text, message):
     with pytest.raises(ConfigError) as exc:

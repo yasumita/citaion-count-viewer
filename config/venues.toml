@@ -4,8 +4,9 @@
 #  * To cover more years, widen [years].
 #  * To add a venue, append a [[venue]] block and run `cvadmin refresh`.
 #
-# Neither the API nor the frontend hardcodes venues or years; both are served
-# from this file via /api/meta, so no code changes are needed either way.
+# Then run `cvadmin export` and push. Neither the export nor the frontend
+# hardcodes venues or years; the frontend reads them from the exported
+# site/data/meta.json, so no code changes are needed either way.
 # ---------------------------------------------------------------------------
 
 [years]
